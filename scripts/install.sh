@@ -167,7 +167,7 @@ complete_stage "Virtual environment ready"
 
 # Step 2: Activate the environment
 echo "📦 Activating virtual environment at $ENV_PATH"
-# shellcheck disable=SC1090
+# shellcheck disable=SC1090,SC1091
 source "$ENV_PATH/bin/activate"
 complete_stage "Virtual environment activated"
 

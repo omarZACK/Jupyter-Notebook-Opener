@@ -24,6 +24,7 @@ if [ ! -x "$JUPYTER_BIN" ]; then
     echo "❌ Jupyter is not installed in $ENV_PATH. Run the installer first." >&2
     exit 1
 fi
+# shellcheck disable=SC1091
 source "$ENV_PATH/bin/activate"
 
 find_shared_server_url() {
