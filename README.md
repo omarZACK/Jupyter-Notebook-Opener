@@ -1,13 +1,12 @@
 <p align="center">
   <img src="https://github.com/user-attachments/assets/61663781-a7a1-4551-8566-8e9dbe752e04" width="150" alt="Jupyter Notebook Launcher Logo">
   <br><br>
-  <strong>A seamless way to open Jupyter Notebooks from your file manager using the system browser.</strong>
+  <strong>Open Jupyter Notebook files from your Linux file manager in your default browser.</strong>
   <br><br>
   <a href="#-features"><strong>✨ Explore Features »</strong></a>
   <br><br>
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/bash-script-blue" alt="Script Type">
-  <img src="https://img.shields.io/badge/status-in%20development-yellow" alt="Project Status">
 </p>
 
 ---
@@ -15,10 +14,13 @@
 ## 📚 Table of Contents
 
 - [📖 About](#-about)
+- [⚙️ How It Works](#-how-it-works)
 - [✨ Features](#-features)
-- [🛠 Tech Stack](#-tech-stack)
+- [📋 Requirements](#-requirements)
 - [🚀 Installation](#-installation)
+- [🖱️ Usage](#-usage)
 - [🧹 Uninstallation](#-uninstallation)
+- [🩺 Troubleshooting](#-troubleshooting)
 - [🪪 License](#-license)
 - [🤝 Contact & Contribution](#-contact--contribution)
 
@@ -26,42 +28,50 @@
 
 ## 📖 About
 
-This repository provides a **desktop-integrated launcher** for `.ipynb` files on Linux. It allows users to open Jupyter Notebooks in their **default web browser** simply by double-clicking the file in a file manager like Nautilus or Dolphin.
+This project adds a **per-user desktop launcher** for `.ipynb` files on Linux. After installation, open a notebook from a file manager (such as GNOME Files or Dolphin) and it will be served by Jupyter and opened in your system's default web browser.
 
-It ensures:
-- A Jupyter server starts if not already running
-- The selected notebook opens in the browser automatically
-- Uses your system's **default browser**, not hardcoded to any
-- Works with common Linux distributions, including Debian-based, RPM-based,
-  Arch, openSUSE/SUSE, Gentoo, and other distributions that provide Python 3
-  and the XDG desktop utilities
+The project is made of Bash scripts and XDG desktop/MIME integration; it does not provide a separate notebook editor or web application. Jupyter Notebook runs locally using the Python virtual environment at `~/.Jenv`.
+
+---
+
+## ⚙️ How It Works
+
+1. The installer creates or reuses the virtual environment at `~/.Jenv` and installs Jupyter there if it is not already available.
+2. It installs a launcher under `~/.local/bin`, registers `.ipynb` files with the desktop environment, and selects this launcher as the default application when `xdg-mime` is available.
+3. When you open a notebook, the launcher reuses a Jupyter server rooted at `/` or starts one, builds the notebook URL from the file's path, and opens it with `xdg-open`.
+
+The shared server root lets notebooks in different directories be opened through the same server. The launcher also enables hidden files in Jupyter's file browser. A server already running from this project's virtual environment with a different root may be stopped and replaced with the shared server.
 
 ---
 
 ## ✨ Features
 
 - ✅ Automatically opens selected `.ipynb` in the browser  
-- 🚀 Starts a Jupyter server in the background (if none is running)  
-- 🌐 Opens in the system default browser  
-- 📂 Respects notebook location and file structure  
-- 🖱️ Integrated via a desktop entry (`.desktop`)  
-- 🧠 URL-safe encoding and robust edge-case handling  
+- 🚀 Starts Jupyter in the background or reuses the matching shared server
+- 🌐 Opens the notebook using your desktop's default browser
+- 📂 Handles notebooks from different directories and mounted locations
+- 🔤 URL-encodes special characters in notebook paths
+- 🖱️ Registers `.ipynb` files through XDG desktop and MIME integration
+- 🔒 Includes the server token in the notebook URL when Jupyter provides one
 
 ---
 
-## 🛠 Tech Stack
+## 📋 Requirements
 
-- 🐧 Bash  
-- 📓 Jupyter Notebook  
-- 🧠 `readlink`, `realpath`, `grep`, `nohup`, `xdg-open`  
-- 🖥️ Linux Desktop Environments (GNOME, KDE, etc.)  
-- 🧪 Compatible with Anaconda / Python venv  
+- A Linux desktop environment with XDG application/MIME support.
+- Bash, Python 3 with virtual-environment support, and the usual Linux utilities used by the launcher (`readlink`, `realpath`, `grep`, `nohup`, and `xdg-open`).
+- Internet access during installation if Jupyter needs to be downloaded.
+- `uv` is optional. The installer uses it when present; otherwise it uses Python's built-in `venv` and `pip`.
+
+The installer uses `update-desktop-database`, `update-mime-database`, and `xdg-mime` when available. If a database-refresh or MIME tool is missing, it prints a warning and explains any manual follow-up. Jupyter installed in an existing Anaconda or other environment is not automatically used; the launcher uses `~/.Jenv`.
+
+**Filesystem and server note:** the shared Jupyter server is configured with `/` as its root and runs as your user. This makes the filesystem accessible through Jupyter according to your account's permissions. Jupyter's bind address is controlled by its configuration; do not configure it to listen on an untrusted network unless you intend to expose that access.
 
 ---
 
 ## 🚀 Installation
 
-1. **Clone the repo**:
+1. **Clone the repository**:
    ```bash
    git clone https://github.com/omarZACK/Jupyter-Notebook-Opener.git
    cd Jupyter-Notebook-Opener
@@ -72,18 +82,14 @@ It ensures:
    chmod +x scripts/install.sh
    ```
 
-3. **Run the installation script to configure the Notebook Opener**:
+3. **Run the installer**:
    ```bash
    ./scripts/install.sh
    ```
 
-The installer uses a Python virtual environment and does not require
-administrator privileges. If [`uv`](https://docs.astral.sh/uv/) is installed, it
-is used to create the environment and install Jupyter for much faster setup;
-otherwise the installer falls back to Python's built-in `venv` and `pip`. If
-`uv` is not installed and the virtual environment cannot be created, install
-Python 3 and its virtual-environment support using your distribution's package
-manager. For example:
+The installer works in your user account and normally needs no administrator privileges. It creates `~/.Jenv` only if that environment does not already exist. If [`uv`](https://docs.astral.sh/uv/) is installed, it is used to create the environment and install Jupyter; otherwise the installer falls back to Python's built-in `venv` and `pip`.
+
+If Python's virtual-environment support is missing, install it with your distribution's package manager. Examples:
 
 | Distribution family | Packages or command |
 | --- | --- |
@@ -93,10 +99,19 @@ manager. For example:
 | openSUSE / SUSE | `sudo zypper install python311` |
 | Gentoo | `sudo emerge dev-lang/python` |
 
-The optional `update-desktop-database`, `update-mime-database`, and `xdg-mime`
-utilities are used when available. If they are missing, the launcher is still
-installed and the script prints the manual follow-up needed for desktop
-integration.
+The installer places the launcher and desktop integration in your user directories (`~/.local/bin`, `~/.local/share/applications`, and `~/.local/share/mime`) and, when `xdg-mime` is available, selects it as the default handler for `.ipynb` files. It records checksums and the previous MIME default in `~/.local/share/jupyter-notebook-opener/manifest` for use during uninstall.
+
+---
+
+## 🖱️ Usage
+
+After installation, double-click a `.ipynb` file in your file manager. You can also invoke the launcher directly:
+
+```bash
+~/.local/bin/open_ipynb.sh /path/to/notebook.ipynb
+```
+
+The first launch starts Jupyter if a matching server is not running. Its output is logged to `${TMPDIR:-/tmp}/jupyter-notebook-opener-$UID.log`; later launches reuse the server when its root matches `/`.
 
 ---
 
@@ -108,19 +123,23 @@ Run the uninstaller from the repository:
 ./scripts/uninstall.sh
 ```
 
-The installer records the SHA-256 checksums of the files it installs in
-`~/.local/share/jupyter-notebook-opener/manifest`. The uninstaller only removes
-a file when its checksum still matches that manifest, so files you edited or
-replaced are skipped and reported instead of being deleted.
+The installer records SHA-256 checksums of installed files in its manifest. By default, the uninstaller removes a file only if its checksum still matches, preserving files you edited or replaced and reporting skipped files.
 
-- Use `./scripts/uninstall.sh --force` to remove modified files anyway.
-- Use `--keep-venv` to keep the `~/.Jenv` virtual environment. By default it is
-  removed only if the installer created it and its ownership marker is present.
-- The uninstaller cleans up empty directories it created and restores the
-  previous `.ipynb` default application association when available.
+- Use `./scripts/uninstall.sh --force` to remove modified or unverified installed files and, if needed, a virtual environment without its ownership marker. Review skipped items before using this option.
+- Use `./scripts/uninstall.sh --keep-venv` to keep `~/.Jenv`.
+- By default, the virtual environment is removed only if this installer created it and its ownership marker is present. A pre-existing environment is kept.
+- The uninstaller restores the previous `.ipynb` default application when available and removes only empty directories recorded as created by the installer.
 
-For installations made before the manifest existed, the uninstaller verifies
-the installed files against the copies in this repository instead.
+For installations made before the manifest existed, the uninstaller verifies installed files against the copies in this repository instead.
+
+---
+
+## 🩺 Troubleshooting
+
+- **The installer cannot create the environment:** install Python 3 and its `venv` support using your distribution's package manager, then rerun the installer.
+- **Jupyter does not start:** check `${TMPDIR:-/tmp}/jupyter-notebook-opener-$UID.log` for the server error.
+- **The file manager does not show the launcher:** check whether the installer reported missing XDG database/MIME utilities; log out and back in or follow the manual integration steps it printed.
+- **A modified file was not removed:** this is intentional checksum protection. Inspect the path reported by the uninstaller, then use `--force` only if you want to delete that file.
 
 ---
 
