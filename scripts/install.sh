@@ -7,6 +7,10 @@ INSTALL_DIR="$HOME/.local/share/applications"
 BIN_DIR="$HOME/.local/bin"
 MIME_DIR="$HOME/.local/share/mime"
 CONFIG_DIR="$HOME/.config"
+STATE_DIR="$HOME/.local/share/jupyter-notebook-opener"
+MANIFEST="$STATE_DIR/manifest"
+MIME_TYPE="application/x-ipynb+json"
+DESKTOP_ID="jupyter-ipynb.desktop"
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 TOTAL_STAGES=4
@@ -27,6 +31,77 @@ complete_stage() {
 
     printf "\r[%s%s] %3d%% - %s\n" \
         "$filled_bar" "$empty_bar" "$percent" "$1"
+}
+
+hash_file() {
+    local digest
+    digest=$(sha256sum -- "$1")
+    printf '%s\n' "${digest%% *}"
+}
+
+declare -a CREATED_DIRS=()
+VENV_CREATED=0
+PREV_MIME_DEFAULT=""
+
+# Load ownership information from a previous installation so reinstalling
+# does not lose track of directories, the virtual environment, or the
+# original default .ipynb application.
+if [ -f "$MANIFEST" ]; then
+    while IFS=$'\t' read -r kind value _; do
+        case "$kind" in
+            dir) CREATED_DIRS+=("$value") ;;
+            venv) VENV_CREATED=1 ;;
+            mime_default)
+                if [ "$value" = "-" ]; then
+                    value=""
+                fi
+                PREV_MIME_DEFAULT="$value"
+                ;;
+            mime_default_none) PREV_MIME_DEFAULT="" ;;
+        esac
+    done < "$MANIFEST"
+fi
+
+# Create a directory and record every missing parent directory so the
+# uninstaller can remove only empty directories that the installer created.
+ensure_dir() {
+    local target="$1"
+    local probe="$target"
+    local -a missing=()
+
+    while [ ! -d "$probe" ]; do
+        missing+=("$probe")
+        probe="$(dirname "$probe")"
+    done
+    mkdir -p -- "$target"
+    CREATED_DIRS+=("${missing[@]}")
+}
+
+# Write checksums and ownership details used by the uninstaller to verify
+# that a file is still the one this installer placed there.
+write_manifest() {
+    ensure_dir "$STATE_DIR"
+    local tmp="$MANIFEST.tmp.$$"
+    local dir
+
+    {
+        printf '# jupyter-notebook-opener manifest v1\n'
+        printf 'file\t%s\t%s\n' "$(hash_file "$BIN_DIR/open_ipynb.sh")" "$BIN_DIR/open_ipynb.sh"
+        printf 'file\t%s\t%s\n' "$(hash_file "$INSTALL_DIR/jupyter-ipynb.desktop")" "$INSTALL_DIR/jupyter-ipynb.desktop"
+        printf 'file\t%s\t%s\n' "$(hash_file "$MIME_DIR/packages/ipynb.xml")" "$MIME_DIR/packages/ipynb.xml"
+        for dir in "${CREATED_DIRS[@]}"; do
+            printf 'dir\t%s\n' "$dir"
+        done
+        if [ "$VENV_CREATED" -eq 1 ]; then
+            printf 'venv\t%s\n' "$ENV_PATH"
+        fi
+        if [ -n "$PREV_MIME_DEFAULT" ]; then
+            printf 'mime_default\t%s\n' "$PREV_MIME_DEFAULT"
+        else
+            printf 'mime_default\t-\n'
+        fi
+    } > "$tmp"
+    mv -- "$tmp" "$MANIFEST"
 }
 
 print_python_setup_help() {
@@ -72,8 +147,13 @@ if [ ! -d "$ENV_PATH" ]; then
         exit 1
     fi
     echo "✅ Virtual environment created."
+    : > "$ENV_PATH/.jupyter-notebook-opener-venv"
+    VENV_CREATED=1
 else
     echo "✅ Virtual environment already exists at $ENV_PATH."
+    if [ "$VENV_CREATED" -eq 1 ] && [ ! -f "$ENV_PATH/.jupyter-notebook-opener-venv" ]; then
+        VENV_CREATED=0
+    fi
 fi
 complete_stage "Virtual environment ready"
 
@@ -96,7 +176,10 @@ complete_stage "Requirements installed"
 
 # Step 4: Install launcher script and desktop entry
 echo "📂 Installing launcher script and desktop entry..."
-mkdir -p "$BIN_DIR" "$INSTALL_DIR" "$MIME_DIR/packages" "$CONFIG_DIR"
+ensure_dir "$BIN_DIR"
+ensure_dir "$INSTALL_DIR"
+ensure_dir "$MIME_DIR/packages"
+ensure_dir "$CONFIG_DIR"
 cp "$SCRIPT_DIR/scripts/open_ipynb.sh" "$BIN_DIR/"
 chmod +x "$BIN_DIR/open_ipynb.sh"
 
@@ -119,11 +202,19 @@ else
 fi
 
 if command -v xdg-mime >/dev/null 2>&1; then
-    xdg-mime default jupyter-ipynb.desktop application/x-ipynb+json
+    CURRENT_MIME_DEFAULT=$(xdg-mime query default "$MIME_TYPE" 2>/dev/null || true)
+    if [ "$CURRENT_MIME_DEFAULT" != "$DESKTOP_ID" ]; then
+        PREV_MIME_DEFAULT="$CURRENT_MIME_DEFAULT"
+    fi
+fi
+
+if command -v xdg-mime >/dev/null 2>&1; then
+    xdg-mime default "$DESKTOP_ID" "$MIME_TYPE"
 else
     echo "⚠️ xdg-mime is unavailable; set the default .ipynb application manually."
 fi
 
+write_manifest
 complete_stage "Launcher files copied"
 echo "🚀 Installed launcher to $INSTALL_DIR and script to $BIN_DIR/"
 

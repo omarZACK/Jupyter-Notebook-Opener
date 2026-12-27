@@ -18,6 +18,7 @@
 - [✨ Features](#-features)
 - [🛠 Tech Stack](#-tech-stack)
 - [🚀 Installation](#-installation)
+- [🧹 Uninstallation](#-uninstallation)
 - [🪪 License](#-license)
 - [🤝 Contact & Contribution](#-contact--contribution)
 
@@ -93,7 +94,31 @@ The optional `update-desktop-database`, `update-mime-database`, and `xdg-mime`
 utilities are used when available. If they are missing, the launcher is still
 installed and the script prints the manual follow-up needed for desktop
 integration.
-   
+
+---
+
+## 🧹 Uninstallation
+
+Run the uninstaller from the repository:
+
+```bash
+./scripts/uninstall.sh
+```
+
+The installer records the SHA-256 checksums of the files it installs in
+`~/.local/share/jupyter-notebook-opener/manifest`. The uninstaller only removes
+a file when its checksum still matches that manifest, so files you edited or
+replaced are skipped and reported instead of being deleted.
+
+- Use `./scripts/uninstall.sh --force` to remove modified files anyway.
+- Use `--keep-venv` to keep the `~/.Jenv` virtual environment. By default it is
+  removed only if the installer created it and its ownership marker is present.
+- The uninstaller cleans up empty directories it created and restores the
+  previous `.ipynb` default application association when available.
+
+For installations made before the manifest existed, the uninstaller verifies
+the installed files against the copies in this repository instead.
+
 ---
 
 ## 🪪 License
