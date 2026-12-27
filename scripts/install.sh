@@ -137,14 +137,22 @@ print_python_setup_help() {
 # Step 1: Create virtual environment if not found
 if [ ! -d "$ENV_PATH" ]; then
     echo "🔧 No virtual environment found at $ENV_PATH. Creating one..."
-    if ! command -v python3 >/dev/null 2>&1; then
-        print_python_setup_help
-        exit 1
-    fi
-    if ! python3 -m venv "$ENV_PATH"; then
-        rm -rf "$ENV_PATH"
-        print_python_setup_help
-        exit 1
+    if command -v uv >/dev/null 2>&1; then
+        if ! uv venv "$ENV_PATH"; then
+            rm -rf "$ENV_PATH"
+            echo "❌ Failed to create the virtual environment with uv." >&2
+            exit 1
+        fi
+    else
+        if ! command -v python3 >/dev/null 2>&1; then
+            print_python_setup_help
+            exit 1
+        fi
+        if ! python3 -m venv "$ENV_PATH"; then
+            rm -rf "$ENV_PATH"
+            print_python_setup_help
+            exit 1
+        fi
     fi
     echo "✅ Virtual environment created."
     : > "$ENV_PATH/.jupyter-notebook-opener-venv"
@@ -165,8 +173,13 @@ complete_stage "Virtual environment activated"
 
 # Step 3: Install Jupyter if missing
 if ! command -v jupyter &>/dev/null; then
-    echo "🔍 Jupyter not found. Installing via pip..."
-    python -m pip install jupyter -q
+    if command -v uv >/dev/null 2>&1; then
+        echo "🔍 Jupyter not found. Installing via uv..."
+        uv pip install -q --python "$ENV_PATH/bin/python" jupyter
+    else
+        echo "🔍 Jupyter not found. Installing via pip..."
+        python -m pip install jupyter -q
+    fi
     echo "✅ Jupyter installed successfully."
 else
     Jupyter_Path=$(command -v jupyter)

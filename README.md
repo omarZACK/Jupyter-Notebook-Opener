@@ -78,7 +78,10 @@ It ensures:
    ```
 
 The installer uses a Python virtual environment and does not require
-administrator privileges. If the virtual environment cannot be created, install
+administrator privileges. If [`uv`](https://docs.astral.sh/uv/) is installed, it
+is used to create the environment and install Jupyter for much faster setup;
+otherwise the installer falls back to Python's built-in `venv` and `pip`. If
+`uv` is not installed and the virtual environment cannot be created, install
 Python 3 and its virtual-environment support using your distribution's package
 manager. For example:
 
