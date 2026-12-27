@@ -71,6 +71,9 @@ case "${1:-}" in
         ;;
     default)
         printf '%s\n' "$2" > "$MIME_DEFAULT_FILE"
+        if [[ "${FAIL_XDG_MIME_DEFAULT:-0}" == 1 && "$2" == "jupyter-ipynb.desktop" ]]; then
+            exit 1
+        fi
         ;;
     *)
         exit 2
@@ -174,7 +177,17 @@ test_install_uninstall_safety() {
     [[ "$(<"$MIME_DEFAULT_FILE")" == jupyter-ipynb.desktop ]] || fail 'installer selects its desktop handler'
     [[ -f "$HOME/.Jenv/.jupyter-notebook-opener-venv" ]] || fail 'installer marks the virtual environment it created'
 
+    local dry_run_output
+    dry_run_output=$("$PROJECT_ROOT/scripts/uninstall.sh" --dry-run 2>&1) || fail 'uninstaller accepts --dry-run'
+    [[ "$dry_run_output" == *"Would remove"* ]] || fail 'uninstall dry-run previews installed files'
+    [[ -f "$launcher" && -f "$manifest" && -d "$HOME/.Jenv" ]] || fail 'uninstall dry-run leaves installed files and environment untouched'
+    [[ "$(<"$MIME_DEFAULT_FILE")" == jupyter-ipynb.desktop ]] || fail 'uninstall dry-run leaves the MIME default unchanged'
+
     printf '\n# local user change\n' >> "$launcher"
+    dry_run_output=$("$PROJECT_ROOT/scripts/uninstall.sh" --dry-run --force 2>&1) || fail 'uninstaller accepts dry-run with force'
+    [[ "$dry_run_output" == *"Would remove modified file: $launcher (--force)"* ]] || fail 'forced uninstall dry-run previews the modified file'
+    [[ -f "$launcher" && -f "$manifest" && "$(<"$MIME_DEFAULT_FILE")" == jupyter-ipynb.desktop ]] || fail 'forced uninstall dry-run leaves files and MIME default untouched'
+
     if "$PROJECT_ROOT/scripts/uninstall.sh" > "$TEST_ROOT/uninstall-output" 2>&1; then
         fail 'uninstaller reports a modified installed file'
     fi
@@ -187,6 +200,59 @@ test_install_uninstall_safety() {
     pass 'installer and uninstaller honor ownership, checksums, and MIME restoration'
 }
 
+test_install_dry_run() {
+    HOME=$(mktemp -d "$TEST_ROOT/install-dry-run-home.XXXXXX")
+    export HOME
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export MIME_DEFAULT_FILE="$TEST_ROOT/dry-run-mime-default"
+    printf 'previous-notebook.desktop\n' > "$MIME_DEFAULT_FILE"
+
+    local output
+    output=$("$PROJECT_ROOT/scripts/install.sh" --dry-run 2>&1) || fail 'installer accepts --dry-run'
+    [[ "$output" == *"Dry run"* ]] || fail 'installer identifies dry-run mode'
+    [[ ! -e "$HOME/.Jenv" && ! -e "$HOME/.local" ]] || fail 'install dry-run creates no environment or integration files'
+    [[ "$(<"$MIME_DEFAULT_FILE")" == previous-notebook.desktop ]] || fail 'install dry-run leaves the MIME default unchanged'
+    pass 'installer dry-run reports planned work without changing the home directory'
+}
+
+test_install_failure_rollback() {
+    HOME=$(mktemp -d "$TEST_ROOT/install-rollback-home.XXXXXX")
+    export HOME
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export MIME_DEFAULT_FILE="$TEST_ROOT/rollback-mime-default"
+    export FAIL_XDG_MIME_DEFAULT=1
+    mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/mime/packages"
+    printf 'user launcher\n' > "$HOME/.local/bin/open_ipynb.sh"
+    printf 'user desktop entry\n' > "$HOME/.local/share/applications/jupyter-ipynb.desktop"
+    printf 'user MIME definition\n' > "$HOME/.local/share/mime/packages/ipynb.xml"
+    printf 'previous-notebook.desktop\n' > "$MIME_DEFAULT_FILE"
+
+    if "$PROJECT_ROOT/scripts/install.sh" > "$TEST_ROOT/install-rollback-output" 2>&1; then
+        fail 'installer reports failure when setting the MIME default fails'
+    fi
+
+    [[ "$(<"$HOME/.local/bin/open_ipynb.sh")" == 'user launcher' ]] || fail 'failed install restores the existing launcher'
+    [[ "$(<"$HOME/.local/share/applications/jupyter-ipynb.desktop")" == 'user desktop entry' ]] || fail 'failed install restores the existing desktop entry'
+    [[ "$(<"$HOME/.local/share/mime/packages/ipynb.xml")" == 'user MIME definition' ]] || fail 'failed install restores the existing MIME definition'
+    [[ "$(<"$MIME_DEFAULT_FILE")" == previous-notebook.desktop ]] || fail 'failed install restores the previous MIME default'
+    [[ ! -e "$HOME/.Jenv" && ! -e "$HOME/.local/share/jupyter-notebook-opener/manifest" ]] || fail 'failed install removes its new environment and incomplete manifest'
+
+    HOME=$(mktemp -d "$TEST_ROOT/install-rollback-cleanup-home.XXXXXX")
+    export HOME
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export MIME_DEFAULT_FILE="$TEST_ROOT/rollback-cleanup-mime-default"
+    printf 'previous-notebook.desktop\n' > "$MIME_DEFAULT_FILE"
+    if "$PROJECT_ROOT/scripts/install.sh" > "$TEST_ROOT/install-rollback-cleanup-output" 2>&1; then
+        fail 'installer reports failure in a fresh home directory'
+    fi
+    [[ ! -e "$HOME/.Jenv" && ! -e "$HOME/.local" && ! -e "$HOME/.config" ]] || fail 'failed install removes its environment and newly created empty directories'
+
+    unset FAIL_XDG_MIME_DEFAULT
+    pass 'failed installation rolls back replaced files, MIME state, and owned environment'
+}
+
+test_install_dry_run
+test_install_failure_rollback
 test_url_encoding_and_startup
 test_server_reuse
 test_install_uninstall_safety

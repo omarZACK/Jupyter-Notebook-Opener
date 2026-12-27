@@ -89,6 +89,14 @@ The installer uses `update-desktop-database`, `update-mime-database`, and `xdg-m
 
 The installer works in your user account and normally needs no administrator privileges. It creates `~/.Jenv` only if that environment does not already exist. If [`uv`](https://docs.astral.sh/uv/) is installed, it is used to create the environment and install Jupyter; otherwise the installer falls back to Python's built-in `venv` and `pip`.
 
+To preview the planned changes without creating files or installing packages, run:
+
+```bash
+./scripts/install.sh --dry-run
+```
+
+If an installation step fails, the installer restores replaced launcher and desktop integration files, the previous MIME default, and generated desktop/MIME database caches. It also removes a virtual environment created by that attempt while preserving any pre-existing environment.
+
 If Python's virtual-environment support is missing, install it with your distribution's package manager. Examples:
 
 | Distribution family | Packages or command |
@@ -122,6 +130,14 @@ Run the uninstaller from the repository:
 ```bash
 ./scripts/uninstall.sh
 ```
+
+To preview which files and directories would be removed without changing anything, use:
+
+```bash
+./scripts/uninstall.sh --dry-run
+```
+
+The preview follows the same checksum and ownership checks as a normal uninstall; combine it with `--force` to preview how modified or unverified files would be handled with that option.
 
 The installer records SHA-256 checksums of installed files in its manifest. By default, the uninstaller removes a file only if its checksum still matches, preserving files you edited or replaced and reporting skipped files.
 

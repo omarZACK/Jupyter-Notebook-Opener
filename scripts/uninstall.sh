@@ -15,6 +15,7 @@ DESKTOP_ID="jupyter-ipynb.desktop"
 
 FORCE=0
 KEEP_VENV=0
+DRY_RUN=0
 
 usage() {
     cat <<EOF
@@ -25,6 +26,7 @@ Uninstall the Jupyter Notebook Opener launcher and its desktop integration.
 Options:
   -f, --force      Remove installed files even if their checksum no longer matches
       --keep-venv  Keep the virtual environment at $ENV_PATH
+  -n, --dry-run    Preview what would be removed without changing anything
   -h, --help       Show this help message
 
 Files are removed only when their SHA-256 checksum matches the installation
@@ -36,6 +38,7 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         -f|--force) FORCE=1 ;;
         --keep-venv) KEEP_VENV=1 ;;
+        -n|--dry-run) DRY_RUN=1 ;;
         -h|--help) usage; exit 0 ;;
         *)
             echo "Unknown option: $1" >&2
@@ -70,8 +73,12 @@ remove_verified_file() {
 
     if [ -L "$path" ]; then
         if [ "$FORCE" -eq 1 ]; then
-            rm -f -- "$path"
-            echo "⚠️ Removed modified symlink: $path (--force)"
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "Would remove modified symlink: $path (--force)"
+            else
+                rm -f -- "$path"
+                echo "⚠️ Removed modified symlink: $path (--force)"
+            fi
         else
             echo "⚠️ Skipping $path: expected a regular file, found a symlink." >&2
             SKIPPED=1
@@ -92,8 +99,12 @@ remove_verified_file() {
 
     if [ -z "$expected_hash" ]; then
         if [ "$FORCE" -eq 1 ]; then
-            rm -f -- "$path"
-            echo "⚠️ Removed unverified file: $path (--force)"
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "Would remove unverified file: $path (--force)"
+            else
+                rm -f -- "$path"
+                echo "⚠️ Removed unverified file: $path (--force)"
+            fi
         else
             echo "⚠️ Skipping $path: expected checksum is unavailable." >&2
             SKIPPED=1
@@ -104,11 +115,19 @@ remove_verified_file() {
     local current_hash
     current_hash=$(hash_file "$path")
     if [ "$current_hash" = "$expected_hash" ]; then
-        rm -f -- "$path"
-        echo "🗑️ Removed $path"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "Would remove verified file: $path"
+        else
+            rm -f -- "$path"
+            echo "🗑️ Removed $path"
+        fi
     elif [ "$FORCE" -eq 1 ]; then
-        rm -f -- "$path"
-        echo "⚠️ Removed modified file: $path (--force)"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "Would remove modified file: $path (--force)"
+        else
+            rm -f -- "$path"
+            echo "⚠️ Removed modified file: $path (--force)"
+        fi
     else
         echo "⚠️ Skipped modified file: $path" >&2
         echo "   Expected SHA-256: $expected_hash" >&2
@@ -137,12 +156,9 @@ remove_legacy_desktop_file() {
         return
     fi
 
-    local tmp
-    tmp=$(mktemp "${TMPDIR:-/tmp}/jupyter-notebook-opener.XXXXXX")
-    sed "s|^Exec=.*|Exec=$BIN_DIR/open_ipynb.sh %F|" "$source" > "$tmp"
-    local expected_hash
-    expected_hash=$(hash_file "$tmp")
-    rm -f -- "$tmp"
+    local expected_hash digest
+    digest=$(sed "s|^Exec=.*|Exec=$BIN_DIR/open_ipynb.sh %F|" "$source" | sha256sum)
+    expected_hash=${digest%% *}
     remove_verified_file "$expected_hash" "$path"
 }
 
@@ -150,6 +166,11 @@ remove_mime_default_entries() {
     local mimeapps tmp
     mimeapps="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
     [ -f "$mimeapps" ] || return 0
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "Would remove this installer's .ipynb default association from $mimeapps if present."
+        return 0
+    fi
 
     tmp=$(mktemp "${mimeapps}.XXXXXX")
     awk -v mime="$MIME_TYPE" -v app="$DESKTOP_ID" '
@@ -194,6 +215,15 @@ cleanup_created_dirs() {
 
     local changed=1
     local dir
+    if [ "$DRY_RUN" -eq 1 ]; then
+        for dir in "${CREATED_DIRS[@]}"; do
+            if [ -d "$dir" ]; then
+                echo "Would attempt to remove empty directory $dir (only if it is empty)."
+            fi
+        done
+        return 0
+    fi
+
     while [ "$changed" -eq 1 ]; do
         changed=0
         for dir in "${CREATED_DIRS[@]}"; do
@@ -235,18 +265,30 @@ else
 fi
 
 if [ -d "$INSTALL_DIR" ] && command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database "$INSTALL_DIR"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "Would refresh the desktop application database in $INSTALL_DIR."
+    else
+        update-desktop-database "$INSTALL_DIR"
+    fi
 fi
 
 if [ -d "$MIME_DIR/packages" ] && command -v update-mime-database >/dev/null 2>&1; then
-    update-mime-database "$MIME_DIR"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "Would refresh the MIME database in $MIME_DIR."
+    else
+        update-mime-database "$MIME_DIR"
+    fi
 fi
 
 if [ "$CURRENT_MIME_DEFAULT" = "$DESKTOP_ID" ]; then
     if [ -n "$RESTORE_MIME_DEFAULT" ] && [ "$RESTORE_MIME_DEFAULT" != "$DESKTOP_ID" ]; then
         if command -v xdg-mime >/dev/null 2>&1; then
-            xdg-mime default "$RESTORE_MIME_DEFAULT" "$MIME_TYPE"
-            echo "🔁 Restored default .ipynb application to $RESTORE_MIME_DEFAULT"
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "Would restore the default .ipynb application to $RESTORE_MIME_DEFAULT."
+            else
+                xdg-mime default "$RESTORE_MIME_DEFAULT" "$MIME_TYPE"
+                echo "🔁 Restored default .ipynb application to $RESTORE_MIME_DEFAULT"
+            fi
         fi
     elif [ "$UNSET_MIME_DEFAULT" -eq 1 ]; then
         remove_mime_default_entries
@@ -262,8 +304,12 @@ if [ -n "$VENV_TO_REMOVE" ]; then
         echo "⚠️ Skipping virtual environment at unexpected path: $VENV_TO_REMOVE" >&2
         SKIPPED=1
     elif [ -f "$VENV_TO_REMOVE/$VENV_MARKER_NAME" ] || [ "$FORCE" -eq 1 ]; then
-        rm -rf -- "$VENV_TO_REMOVE"
-        echo "🗑️ Removed virtual environment $VENV_TO_REMOVE"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "Would remove virtual environment $VENV_TO_REMOVE."
+        else
+            rm -rf -- "$VENV_TO_REMOVE"
+            echo "🗑️ Removed virtual environment $VENV_TO_REMOVE"
+        fi
     else
         echo "⚠️ Skipping virtual environment at $VENV_TO_REMOVE: ownership marker is missing." >&2
         echo "   Use --force to remove it anyway." >&2
@@ -275,17 +321,34 @@ fi
 
 if [ "$MANIFEST_FOUND" -eq 1 ]; then
     if [ "$SKIPPED" -eq 0 ]; then
-        rm -f -- "$MANIFEST"
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "Would remove installation manifest $MANIFEST."
+        else
+            rm -f -- "$MANIFEST"
+        fi
     else
-        echo "⚠️ Keeping manifest at $MANIFEST because some items were skipped." >&2
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "Would keep manifest at $MANIFEST because some items would be skipped." >&2
+        else
+            echo "⚠️ Keeping manifest at $MANIFEST because some items were skipped." >&2
+        fi
     fi
 fi
 
 cleanup_created_dirs
 
 if [ "$SKIPPED" -eq 1 ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "⚠️ Dry-run preview found items that would be skipped; no changes were made." >&2
+        exit 0
+    fi
     echo "⚠️ Uninstallation finished with skipped items. Re-run with --force to remove them." >&2
     exit 1
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "✅ Dry-run preview complete; no changes were made."
+    exit 0
 fi
 
 echo "🎉 Jupyter Notebook Opener has been uninstalled."

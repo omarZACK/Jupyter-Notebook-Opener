@@ -1,6 +1,6 @@
 #!/bin/bash
 
-set -e
+set -Eeuo pipefail
 
 ENV_PATH="$HOME/.Jenv"
 INSTALL_DIR="$HOME/.local/share/applications"
@@ -12,6 +12,34 @@ MANIFEST="$STATE_DIR/manifest"
 MIME_TYPE="application/x-ipynb+json"
 DESKTOP_ID="jupyter-ipynb.desktop"
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+MIMEAPPS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+MIMEAPPS_DIR="$(dirname "$MIMEAPPS_FILE")"
+
+DRY_RUN=0
+usage() {
+    cat <<EOF
+Usage: $0 [--dry-run] [--help]
+
+Install the Jupyter Notebook Opener desktop integration.
+
+Options:
+  -n, --dry-run  Show the planned actions without changing anything
+  -h, --help     Show this help message
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -n|--dry-run) DRY_RUN=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
 
 TOTAL_STAGES=4
 CURRENT_STAGE=0
@@ -40,8 +68,109 @@ hash_file() {
 }
 
 declare -a CREATED_DIRS=()
+declare -a BACKUP_TARGETS=()
+declare -a BACKUP_KEYS=()
+declare -a BACKUP_EXISTS=()
 VENV_CREATED=0
+VENV_NEW_THIS_RUN=0
 PREV_MIME_DEFAULT=""
+ORIGINAL_MIME_DEFAULT=""
+INSTALL_SUCCEEDED=0
+BACKUP_DIR=""
+MANIFEST_TMP=""
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "Dry run: no changes will be made."
+    if [ -d "$ENV_PATH" ]; then
+        echo "Would reuse virtual environment at $ENV_PATH."
+        if [ -x "$ENV_PATH/bin/jupyter" ]; then
+            echo "Jupyter is already available in that environment."
+        else
+            echo "Would install Jupyter into that environment if missing."
+        fi
+    else
+        echo "Would create virtual environment at $ENV_PATH and install Jupyter."
+    fi
+    echo "Would install the launcher at $BIN_DIR/open_ipynb.sh."
+    echo "Would install the desktop entry at $INSTALL_DIR/jupyter-ipynb.desktop."
+    echo "Would install the MIME definition at $MIME_DIR/packages/ipynb.xml."
+    if command -v xdg-mime >/dev/null 2>&1; then
+        echo "Would select $DESKTOP_ID as the .ipynb default application."
+    else
+        echo "Would leave the .ipynb default unchanged because xdg-mime is unavailable."
+    fi
+    exit 0
+fi
+
+backup_target() {
+    local target="$1"
+    local key="$2"
+
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        cp -a -- "$target" "$BACKUP_DIR/$key"
+        BACKUP_TARGETS+=("$target")
+        BACKUP_KEYS+=("$key")
+        BACKUP_EXISTS+=(1)
+    else
+        BACKUP_TARGETS+=("$target")
+        BACKUP_KEYS+=("$key")
+        BACKUP_EXISTS+=(0)
+    fi
+}
+
+cleanup_created_dirs() {
+    local changed=1
+    local dir
+    while [ "$changed" -eq 1 ]; do
+        changed=0
+        for dir in "${CREATED_DIRS[@]}"; do
+            if [ -d "$dir" ] && rmdir -- "$dir" 2>/dev/null; then
+                changed=1
+            fi
+        done
+    done
+}
+
+rollback_install() {
+    local status=$?
+    local index
+    local target
+
+    if [ "$status" -eq 0 ] || [ "$INSTALL_SUCCEEDED" -eq 1 ]; then
+        [ -z "$BACKUP_DIR" ] || rm -rf -- "$BACKUP_DIR"
+        return "$status"
+    fi
+
+    trap - EXIT
+    set +e
+    echo "❌ Installation failed; restoring the previous state..." >&2
+    if [ "$VENV_NEW_THIS_RUN" -eq 1 ]; then
+        rm -rf -- "$ENV_PATH"
+    fi
+    if [ -n "$MANIFEST_TMP" ]; then
+        rm -f -- "$MANIFEST_TMP"
+    fi
+    if [ -n "$BACKUP_DIR" ]; then
+        for ((index=${#BACKUP_TARGETS[@]} - 1; index >= 0; index--)); do
+            target=${BACKUP_TARGETS[index]}
+            if [ "${BACKUP_EXISTS[index]}" -eq 1 ]; then
+                rm -f -- "$target"
+                cp -a -- "$BACKUP_DIR/${BACKUP_KEYS[index]}" "$target"
+            else
+                rm -f -- "$target"
+            fi
+        done
+        rm -rf -- "$BACKUP_DIR"
+    fi
+    if [ -n "$ORIGINAL_MIME_DEFAULT" ] && command -v xdg-mime >/dev/null 2>&1; then
+        xdg-mime default "$ORIGINAL_MIME_DEFAULT" "$MIME_TYPE" >/dev/null 2>&1
+    fi
+    cleanup_created_dirs
+    exit "$status"
+}
+
+BACKUP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/jupyter-notebook-opener-install.XXXXXX")
+trap rollback_install EXIT
 
 # Load ownership information from a previous installation so reinstalling
 # does not lose track of directories, the virtual environment, or the
@@ -83,6 +212,7 @@ write_manifest() {
     ensure_dir "$STATE_DIR"
     local tmp="$MANIFEST.tmp.$$"
     local dir
+    MANIFEST_TMP="$tmp"
 
     {
         printf '# jupyter-notebook-opener manifest v1\n'
@@ -102,6 +232,7 @@ write_manifest() {
         fi
     } > "$tmp"
     mv -- "$tmp" "$MANIFEST"
+    MANIFEST_TMP=""
 }
 
 print_python_setup_help() {
@@ -137,6 +268,7 @@ print_python_setup_help() {
 # Step 1: Create virtual environment if not found
 if [ ! -d "$ENV_PATH" ]; then
     echo "🔧 No virtual environment found at $ENV_PATH. Creating one..."
+    VENV_NEW_THIS_RUN=1
     if command -v uv >/dev/null 2>&1; then
         if ! uv venv "$ENV_PATH"; then
             rm -rf "$ENV_PATH"
@@ -193,6 +325,22 @@ ensure_dir "$BIN_DIR"
 ensure_dir "$INSTALL_DIR"
 ensure_dir "$MIME_DIR/packages"
 ensure_dir "$CONFIG_DIR"
+if command -v xdg-mime >/dev/null 2>&1; then
+    ensure_dir "$MIMEAPPS_DIR"
+    ORIGINAL_MIME_DEFAULT=$(xdg-mime query default "$MIME_TYPE" 2>/dev/null || true)
+fi
+
+backup_target "$BIN_DIR/open_ipynb.sh" launcher
+backup_target "$INSTALL_DIR/jupyter-ipynb.desktop" desktop-entry
+backup_target "$INSTALL_DIR/mimeinfo.cache" desktop-mime-cache
+backup_target "$MIME_DIR/packages/ipynb.xml" mime-definition
+for cache in aliases subclasses types icons generic-icons globs globs2 magic \
+    XMLnamespaces MIME.types treemagic mime.cache; do
+    backup_target "$MIME_DIR/$cache" "mime-$cache"
+done
+backup_target "$MANIFEST" manifest
+backup_target "$MIMEAPPS_FILE" mimeapps
+
 cp "$SCRIPT_DIR/scripts/open_ipynb.sh" "$BIN_DIR/"
 chmod +x "$BIN_DIR/open_ipynb.sh"
 
@@ -229,6 +377,7 @@ fi
 
 write_manifest
 complete_stage "Launcher files copied"
+INSTALL_SUCCEEDED=1
 echo "🚀 Installed launcher to $INSTALL_DIR and script to $BIN_DIR/"
 
 echo "🎉 All set! You can now open .ipynb files from your file manager!"
